@@ -920,7 +920,6 @@ const update52WeekFromShareHub = async (req, res) => {
                             '52_week_high': parsedHigh,
                             '52_week_low': parsedLow,
                             ltp: parsedLtp ?? existing.ltp ?? null,
-                            market_capitalization: existing.market_capitalization ?? null,
                             note: existing.note ?? null,
                             updated_at: new Date().toISOString()
                         });
@@ -950,7 +949,6 @@ const update52WeekFromShareHub = async (req, res) => {
                         ltp: parsedLtp,
                         '52_week_high': parsedHigh,
                         '52_week_low': parsedLow,
-                        market_capitalization: null,
                         note: null,
                         created_at: new Date().toISOString(),
                         updated_at: new Date().toISOString()
@@ -962,7 +960,7 @@ const update52WeekFromShareHub = async (req, res) => {
             }
         }
 
-        // 5. Apply updates to existing records in a single batch upsert (preserving note & market_capitalization)
+        // 5. Apply updates to existing records in a single batch upsert (preserving note)
         let updateResult = { updated: 0, errors: [] };
         if (updates.length > 0) {
             try {
