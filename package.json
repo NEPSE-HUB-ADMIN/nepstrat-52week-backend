@@ -1,4 +1,14 @@
 {
+  "name": "nepse-backend",
+  "version": "1.0.0",
+  "description": "NEPSE stock market backend with 52-week tracking",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "build": "npm install --production",
+    "vercel-build": "npm install"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2.38.0",
     "axios": "^1.6.0",

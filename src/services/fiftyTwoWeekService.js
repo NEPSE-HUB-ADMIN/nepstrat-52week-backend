@@ -98,38 +98,43 @@ const upsertRangeRecords = async (records) => {
  */
 const bulkUpdateRangeRecords = async (updates) => {
     if (!updates || !updates.length) {
-        return { success: true, message: 'No updates to process' };
+        return { success: true, updated: 0, skipped: 0, errors: [] };
     }
 
     const results = [];
     let updatedCount = 0;
     let skippedCount = 0;
+    const now = new Date().toISOString();
+    const CHUNK_SIZE = 25;
 
-    for (const update of updates) {
-        const { symbol, ...fields } = update;
-        const normalizedSymbol = normalizeSymbol(symbol);
+    for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+        const chunk = updates.slice(i, i + CHUNK_SIZE);
+        await Promise.all(chunk.map(async (update) => {
+            const { symbol, ...fields } = update;
+            const normalizedSymbol = normalizeSymbol(symbol);
 
-        if (!normalizedSymbol || Object.keys(fields).length === 0) {
-            skippedCount++;
-            continue;
-        }
+            if (!normalizedSymbol || Object.keys(fields).length === 0) {
+                skippedCount++;
+                return;
+            }
 
-        const { data, error } = await supabase
-            .from(TABLE_RANGE)
-            .update({
-                ...fields,
-                updated_at: new Date().toISOString()
-            })
-            .eq('symbol', normalizedSymbol)
-            .select();
+            const { data, error } = await supabase
+                .from(TABLE_RANGE)
+                .update({
+                    ...fields,
+                    updated_at: now
+                })
+                .eq('symbol', normalizedSymbol)
+                .select();
 
-        if (error) {
-            results.push({ symbol: normalizedSymbol, error: error.message });
-        } else if (data && data.length) {
-            updatedCount++;
-        } else {
-            skippedCount++;
-        }
+            if (error) {
+                results.push({ symbol: normalizedSymbol, error: error.message });
+            } else if (data && data.length) {
+                updatedCount++;
+            } else {
+                skippedCount++;
+            }
+        }));
     }
 
     return {

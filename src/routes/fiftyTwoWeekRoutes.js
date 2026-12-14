@@ -37,5 +37,7 @@ console.log('  GET  /api/52-week-range/status');
 console.log('  GET  /api/market-status');
 console.log('  POST /api/52-week-range/update');
 console.log('  POST /api/update-52-week-range');
+console.log('  POST /api/update-range-from-live');
+console.log('  POST /api/update-52-week-from-sharehub');
 
 module.exports = router;

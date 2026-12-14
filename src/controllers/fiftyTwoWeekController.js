@@ -8,6 +8,7 @@ const {
     getAllRangeRecords,
     getRangeRecord,
     upsertRangeRecords,
+    createNotification,
     getNotifications,
     compareWithLiveData,
     updateNoteForSymbol,
@@ -610,6 +611,7 @@ const updateRangeFromLive = async (req, res) => {
         const newHighs = [];
         const newLows = [];
         const errors = [];
+        const pendingNotifications = [];
         let processed = 0;
 
         for (const stock of liveData) {
@@ -623,12 +625,11 @@ const updateRangeFromLive = async (req, res) => {
 
                 processed++;
 
-                const currentHigh = rangeRecord['52_week_high'];
-                const currentLow = rangeRecord['52_week_low'];
-                const currentLtp = rangeRecord.ltp;
+                const currentHigh = parseFloat(rangeRecord['52_week_high']);
+                const currentLow = parseFloat(rangeRecord['52_week_low']);
 
-                // Skip if current values are null
-                if (currentHigh === null || currentLow === null) {
+                // Skip if current values are null or invalid
+                if (isNaN(currentHigh) || isNaN(currentLow)) {
                     continue;
                 }
 
@@ -636,26 +637,23 @@ const updateRangeFromLive = async (req, res) => {
                 let newLow = currentLow;
                 let highBreached = false;
                 let lowBreached = false;
-                let breachPrice = null;
-                let breachType = null;
+                let highBreachPrice = null;
+                let lowBreachPrice = null;
 
                 // Check if ANY live value breaches the current 52-week high
                 // Priority: highPrice > LTP > openPrice
                 if (stock.high !== null && stock.high > currentHigh) {
                     newHigh = stock.high;
                     highBreached = true;
-                    breachPrice = stock.high;
-                    breachType = 'HIGH';
+                    highBreachPrice = stock.high;
                 } else if (stock.ltp !== null && stock.ltp > currentHigh) {
                     newHigh = stock.ltp;
                     highBreached = true;
-                    breachPrice = stock.ltp;
-                    breachType = 'HIGH';
+                    highBreachPrice = stock.ltp;
                 } else if (stock.open !== null && stock.open > currentHigh) {
                     newHigh = stock.open;
                     highBreached = true;
-                    breachPrice = stock.open;
-                    breachType = 'HIGH';
+                    highBreachPrice = stock.open;
                 }
 
                 // Check if ANY live value breaches the current 52-week low
@@ -663,68 +661,62 @@ const updateRangeFromLive = async (req, res) => {
                 if (stock.low !== null && stock.low < currentLow) {
                     newLow = stock.low;
                     lowBreached = true;
-                    breachPrice = stock.low;
-                    breachType = 'LOW';
+                    lowBreachPrice = stock.low;
                 } else if (stock.ltp !== null && stock.ltp < currentLow) {
                     newLow = stock.ltp;
                     lowBreached = true;
-                    breachPrice = stock.ltp;
-                    breachType = 'LOW';
+                    lowBreachPrice = stock.ltp;
                 } else if (stock.open !== null && stock.open < currentLow) {
                     newLow = stock.open;
                     lowBreached = true;
-                    breachPrice = stock.open;
-                    breachType = 'LOW';
+                    lowBreachPrice = stock.open;
                 }
 
                 // If breach detected, update the range
                 if (highBreached || lowBreached) {
                     const updateData = {
                         symbol: stock.symbol,
-                        '52_week_high': newHigh,
-                        '52_week_low': newLow,
-                        ltp: stock.ltp,
+                        '52_week_high': highBreached ? newHigh : currentHigh,
+                        '52_week_low': lowBreached ? newLow : currentLow,
                         updated_at: new Date().toISOString()
                     };
 
-                    // If only high breached, keep low unchanged
-                    if (!highBreached) {
-                        updateData['52_week_high'] = currentHigh;
-                    }
-                    // If only low breached, keep high unchanged
-                    if (!lowBreached) {
-                        updateData['52_week_low'] = currentLow;
+                    if (stock.ltp !== null) {
+                        updateData.ltp = stock.ltp;
                     }
 
                     updates.push(updateData);
 
-                    // Track for response
+                    const tradingDate = new Date().toISOString().split('T')[0];
+
+                    // Track for response & queue notifications
                     if (highBreached) {
                         newHighs.push({
                             symbol: stock.symbol,
                             old_high: currentHigh,
                             new_high: newHigh,
-                            breached_by: breachPrice
+                            breached_by: highBreachPrice
                         });
+                        if (highBreachPrice !== null) {
+                            pendingNotifications.push(
+                                createNotification(stock.symbol, highBreachPrice, 'HIGH', tradingDate)
+                                    .catch(err => errors.push({ symbol: stock.symbol, error: err.message }))
+                            );
+                        }
                     }
                     if (lowBreached) {
                         newLows.push({
                             symbol: stock.symbol,
                             old_low: currentLow,
                             new_low: newLow,
-                            breached_by: breachPrice
+                            breached_by: lowBreachPrice
                         });
-                    }
-
-                    // Create notification
-                    const tradingDate = new Date().toISOString().split('T')[0];
-                    if (breachType && breachPrice !== null) {
-                        await createNotification(
-                            stock.symbol,
-                            breachPrice,
-                            breachType,
-                            tradingDate
-                        );
+                        if (lowBreachPrice !== null) {
+                            pendingNotifications.push(
+                                createNotification(stock.symbol, lowBreachPrice, 'LOW', tradingDate)
+                                    .catch(err => errors.push({ symbol: stock.symbol, error: err.message }))
+                            );
+                        }
                     }
                 }
 
@@ -736,7 +728,7 @@ const updateRangeFromLive = async (req, res) => {
             }
         }
 
-        // 5. Apply all updates (batch)
+        // 5. Apply all updates (parallelized) and notifications
         let updateResult = { updated: 0, errors: [] };
         if (updates.length > 0) {
             try {
@@ -747,6 +739,10 @@ const updateRangeFromLive = async (req, res) => {
             }
         }
 
+        if (pendingNotifications.length > 0) {
+            await Promise.allSettled(pendingNotifications);
+        }
+
         // 6. Return response
         return res.status(200).json({
             success: true,
@@ -754,10 +750,11 @@ const updateRangeFromLive = async (req, res) => {
             data: {
                 processed: processed,
                 total_live_stocks: liveData.length,
-                ranges_updated: updates.length,
+                ranges_updated: updateResult.updated || 0,
+                attempted_updates: updates.length,
                 new_highs: newHighs.length,
                 new_lows: newLows.length,
-                errors: errors.length,
+                errors: errors.length + (updateResult.errors?.length || 0),
                 details: {
                     new_highs: newHighs.slice(0, 20), // First 20 for response
                     new_lows: newLows.slice(0, 20),
@@ -911,18 +908,20 @@ const update52WeekFromShareHub = async (req, res) => {
 
                 if (existing) {
                     // Check if values have changed
-                    const currentHigh = existing['52_week_high'];
-                    const currentLow = existing['52_week_low'];
+                    const currentHigh = parseFloat(existing['52_week_high']);
+                    const currentLow = parseFloat(existing['52_week_low']);
 
-                    const highChanged = Math.abs(currentHigh - parsedHigh) > 0.001;
-                    const lowChanged = Math.abs(currentLow - parsedLow) > 0.001;
+                    const highChanged = isNaN(currentHigh) || Math.abs(currentHigh - parsedHigh) > 0.001;
+                    const lowChanged = isNaN(currentLow) || Math.abs(currentLow - parsedLow) > 0.001;
 
                     if (highChanged || lowChanged) {
                         updates.push({
                             symbol: symbol,
                             '52_week_high': parsedHigh,
                             '52_week_low': parsedLow,
-                            ltp: parsedLtp,
+                            ltp: parsedLtp ?? existing.ltp ?? null,
+                            market_capitalization: existing.market_capitalization ?? null,
+                            note: existing.note ?? null,
                             updated_at: new Date().toISOString()
                         });
 
@@ -963,11 +962,12 @@ const update52WeekFromShareHub = async (req, res) => {
             }
         }
 
-        // 5. Apply updates to existing records
+        // 5. Apply updates to existing records in a single batch upsert (preserving note & market_capitalization)
         let updateResult = { updated: 0, errors: [] };
         if (updates.length > 0) {
             try {
-                updateResult = await bulkUpdateRangeRecords(updates);
+                const result = await upsertRangeRecords(updates);
+                updateResult.updated = result.data ? result.data.length : updates.length;
             } catch (error) {
                 console.error('Error updating ranges:', error);
                 updateResult.errors.push({ error: error.message });
@@ -979,7 +979,7 @@ const update52WeekFromShareHub = async (req, res) => {
         if (newRecords.length > 0) {
             try {
                 const result = await upsertRangeRecords(newRecords);
-                insertResult.inserted = newRecords.length;
+                insertResult.inserted = result.data ? result.data.length : newRecords.length;
             } catch (error) {
                 console.error('Error inserting new records:', error);
                 insertResult.errors.push({ error: error.message });
@@ -996,8 +996,8 @@ const update52WeekFromShareHub = async (req, res) => {
                 processed: shareHubData.length - skipped,
                 skipped: skipped,
                 unchanged: unchanged,
-                updated: updates.length,
-                new_symbols_added: newRecords.length,
+                updated: updateResult.updated,
+                new_symbols_added: insertResult.inserted,
                 errors: updateResult.errors.length + insertResult.errors.length,
                 details: {
                     high_updated: changes.high_updated.slice(0, 30),
