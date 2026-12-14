@@ -21,6 +21,8 @@ app.use('/api', fiftyTwoWeekRoutes);
 const {
     update52WeekRangeData,
     updateEndOfDay52WeekRange,
+    updateRangeFromLive,
+    update52WeekFromShareHub,
     check52WeekHit,
     checkTradingNear,
     get52WeekRange,
@@ -32,6 +34,8 @@ const {
 // ✅ Direct route registration (works around Vercel routing issues)
 app.post('/api/update-52-week-range', updateEndOfDay52WeekRange);
 app.post('/api/52-week-range/update', update52WeekRangeData);
+app.post('/api/update-range-from-live', updateRangeFromLive);
+app.post('/api/update-52-week-from-sharehub', update52WeekFromShareHub);
 app.get('/api/check-52-week-hit', check52WeekHit);
 app.get('/api/check-trading-near', checkTradingNear);
 app.get('/api/52-week-range', get52WeekRange);
@@ -61,7 +65,9 @@ app.get('/', (req, res) => {
             ],
             POST: [
                 '/api/52-week-range/update',
-                '/api/update-52-week-range'
+                '/api/update-52-week-range',
+                '/api/update-range-from-live',
+                '/api/update-52-week-from-sharehub'
             ]
         }
     });
@@ -84,7 +90,9 @@ app.use((req, res) => {
             ],
             POST: [
                 '/api/52-week-range/update',
-                '/api/update-52-week-range'
+                '/api/update-52-week-range',
+                '/api/update-range-from-live',
+                '/api/update-52-week-from-sharehub'
             ]
         }
     });
@@ -116,5 +124,7 @@ if (process.env.NODE_ENV !== 'production') {
         console.log('  GET  /api/52-week-range/status');
         console.log('  POST /api/52-week-range/update');
         console.log('  POST /api/update-52-week-range');
+        console.log('  POST /api/update-range-from-live');
+        console.log('  POST /api/update-52-week-from-sharehub');
     });
 }
