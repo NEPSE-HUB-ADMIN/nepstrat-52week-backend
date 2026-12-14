@@ -59,15 +59,20 @@ const upsertRangeRecords = async (records) => {
 
     const validRecords = records
         .filter(r => r.symbol && r['52_week_high'] && r['52_week_low'])
-        .map(r => ({
-            symbol: normalizeSymbol(r.symbol),
-            ltp: safeParseFloat(r.ltp) || null,
-            '52_week_high': safeParseFloat(r['52_week_high']),
-            '52_week_low': safeParseFloat(r['52_week_low']),
-            market_capitalization: safeParseFloat(r.market_capitalization) || null,
-            note: r.note || null,
-            updated_at: new Date().toISOString()
-        }));
+        .map(r => {
+            const record = {
+                symbol: normalizeSymbol(r.symbol),
+                ltp: safeParseFloat(r.ltp) ?? null,
+                '52_week_high': safeParseFloat(r['52_week_high']),
+                '52_week_low': safeParseFloat(r['52_week_low']),
+                note: r.note ?? null,
+                updated_at: new Date().toISOString()
+            };
+            if (r.market_capitalization !== undefined && r.market_capitalization !== null) {
+                record.market_capitalization = safeParseFloat(r.market_capitalization);
+            }
+            return record;
+        });
 
     if (!validRecords.length) {
         return { success: true, message: 'No valid records to upsert' };
