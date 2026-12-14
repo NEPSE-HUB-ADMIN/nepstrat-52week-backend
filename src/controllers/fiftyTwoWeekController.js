@@ -627,11 +627,18 @@ const updateRangeFromLive = async (req, res) => {
 
                 const currentHigh = parseFloat(rangeRecord['52_week_high']);
                 const currentLow = parseFloat(rangeRecord['52_week_low']);
+                const currentLtp = rangeRecord.ltp !== null && rangeRecord.ltp !== undefined
+                    ? parseFloat(rangeRecord.ltp)
+                    : null;
 
                 // Skip if current values are null or invalid
                 if (isNaN(currentHigh) || isNaN(currentLow)) {
                     continue;
                 }
+
+                const ltpChanged = stock.ltp !== null && (
+                    currentLtp === null || isNaN(currentLtp) || Math.abs(currentLtp - stock.ltp) > 0.001
+                );
 
                 let newHigh = currentHigh;
                 let newLow = currentLow;
@@ -672,18 +679,16 @@ const updateRangeFromLive = async (req, res) => {
                     lowBreachPrice = stock.open;
                 }
 
-                // If breach detected, update the range
-                if (highBreached || lowBreached) {
+                // Update if range breached OR LTP changed
+                if (highBreached || lowBreached || ltpChanged) {
                     const updateData = {
                         symbol: stock.symbol,
                         '52_week_high': highBreached ? newHigh : currentHigh,
                         '52_week_low': lowBreached ? newLow : currentLow,
+                        ltp: stock.ltp !== null ? stock.ltp : currentLtp,
+                        note: rangeRecord.note ?? null,
                         updated_at: new Date().toISOString()
                     };
-
-                    if (stock.ltp !== null) {
-                        updateData.ltp = stock.ltp;
-                    }
 
                     updates.push(updateData);
 
@@ -728,11 +733,12 @@ const updateRangeFromLive = async (req, res) => {
             }
         }
 
-        // 5. Apply all updates (parallelized) and notifications
+        // 5. Apply all updates in a single batch upsert and send notifications
         let updateResult = { updated: 0, errors: [] };
         if (updates.length > 0) {
             try {
-                updateResult = await bulkUpdateRangeRecords(updates);
+                const result = await upsertRangeRecords(updates);
+                updateResult.updated = result.data ? result.data.length : updates.length;
             } catch (error) {
                 console.error('Error updating ranges:', error);
                 updateResult.errors.push({ error: error.message });
